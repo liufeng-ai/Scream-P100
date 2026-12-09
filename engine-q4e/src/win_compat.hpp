@@ -12,7 +12,18 @@
 
 #if !defined(_WIN32)
 
-// POSIX: the real headers are used; nothing to do.
+// POSIX: the real headers are used. This shim only adds a portable exe-path helper.
+#include <unistd.h>
+#include <string>
+namespace q4e_win {
+inline std::string exe_path() {
+    char buf[4096];
+    ssize_t n = readlink("/proc/self/exe", buf, sizeof buf - 1);
+    if (n > 0) buf[n] = 0;
+    return n > 0 ? std::string(buf) : std::string();
+}
+}
+#define q4e_exe_path q4e_win::exe_path
 
 #else
 
@@ -143,10 +154,18 @@ inline long syscall_impl(long n, ...) {
     return 0;
 }
 
+// Absolute path of the running executable. POSIX uses readlink("/proc/self/exe"); Windows uses GetModuleFileNameA.
+inline std::string exe_path() {
+    char buf[4096];
+    DWORD n = GetModuleFileNameA(nullptr, buf, sizeof buf);
+    return n > 0 ? std::string(buf, n) : std::string();
+}
+
 }  // namespace q4e_win
 
 #define mmap q4e_win::mmap_impl
 #define munmap q4e_win::munmap_impl
 #define syscall q4e_win::syscall_impl
+#define q4e_exe_path q4e_win::exe_path
 
 #endif  // _WIN32

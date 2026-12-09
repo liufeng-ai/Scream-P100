@@ -15,11 +15,12 @@
 #include <cuda_fp16.h>
 #include <cuda_runtime.h>
 #ifdef _WIN32
-#include "win_compat.hpp"   // Windows: mmap/munmap/mbind/open/fstat shims (see docs/WINDOWS.md)
+#include "win_compat.hpp"   // Windows: mmap/munmap/mbind/open/fstat shims + exe_path (see docs/WINDOWS.md)
 #else
 #include <sys/mman.h>
 #include <sys/syscall.h>
 #include <unistd.h>
+#include "win_compat.hpp"   // POSIX: only the portable exe_path helper
 #endif
 
 #include <algorithm>
@@ -3967,12 +3968,13 @@ class Served : public ServeEngine {
 // build (engine-q4e/build/q4e), else draft_vocab.bin in the working folder
 static std::string default_draft_vocab() {
     if (const char* e = std::getenv("Q4E_DRAFT_VOCAB")) return e;
-    char buf[4096];
-    const ssize_t n = readlink("/proc/self/exe", buf, sizeof buf - 1);
-    if (n > 0) {
-        buf[n] = 0;
-        std::string p(buf);
-        p = p.substr(0, p.rfind('/')) + "/../../engine/data/draft_vocab_sl.bin";
+    const std::string self = q4e_exe_path();
+    if (!self.empty()) {
+        // Strip the executable name, then go up two folders to the repo's engine/data.
+        // Both '/' and '\\' are separators on Windows; std::fopen accepts either.
+        const size_t slash = self.find_last_of("/\\");
+        std::string p = (slash == std::string::npos ? self : self.substr(0, slash))
+                        + "/../../engine/data/draft_vocab_sl.bin";
         if (FILE* f = std::fopen(p.c_str(), "rb")) {
             std::fclose(f);
             return p;
