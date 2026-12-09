@@ -14,9 +14,13 @@
 // vocabulary) and, with --greedy, PREFIX.<n>.tok (N greedy tokens).
 #include <cuda_fp16.h>
 #include <cuda_runtime.h>
+#ifdef _WIN32
+#include "win_compat.hpp"   // Windows: mmap/munmap/mbind/open/fstat shims (see docs/WINDOWS.md)
+#else
 #include <sys/mman.h>
 #include <sys/syscall.h>
 #include <unistd.h>
+#endif
 
 #include <algorithm>
 #include <cctype>

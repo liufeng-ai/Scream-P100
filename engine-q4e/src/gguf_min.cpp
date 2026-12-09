@@ -1,9 +1,13 @@
 #include "gguf_min.hpp"
 
+#ifdef _WIN32
+#include "win_compat.hpp"   // Windows: mmap/munmap/open/fstat/stat shims
+#else
 #include <fcntl.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#endif
 
 #include <algorithm>
 #include <cstdint>

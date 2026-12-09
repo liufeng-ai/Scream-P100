@@ -1,0 +1,152 @@
+// win_compat.hpp: Windows shims for q4e's host side (12 Dec 2026).
+//
+// q4e's CUDA kernels and its stdin/stdout engine protocol are portable as-is. Only the host layer uses a handful of
+// POSIX calls, all confined to two files (q4e.cu and gguf_min.cpp):
+//   - mmap/munmap   : file-backed GGUF shards, and anonymous page-locked host memory before cudaHostRegister
+//   - open/fstat    : opening the GGUF shards and reading their size (a 36 GB shard needs a 64-bit st_size)
+//   - syscall(mbind): NUMA placement of host memory; on Windows card_node() reads /sys and returns -1, so the
+//                     engine already falls back to plain cudaHostAlloc. The stub only has to compile.
+//
+// Include this header instead of <sys/mman.h>, <sys/syscall.h> and <unistd.h> under _WIN32. On POSIX it is a no-op.
+#pragma once
+
+#if !defined(_WIN32)
+
+// POSIX: the real headers are used; nothing to do.
+
+#else
+
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef _CRT_SECURE_NO_WARNINGS
+#define _CRT_SECURE_NO_WARNINGS
+#endif
+#ifndef _CRT_NONSTDC_NO_DEPRECATE
+#define _CRT_NONSTDC_NO_DEPRECATE
+#endif
+
+#include <windows.h>
+#include <fcntl.h>
+#include <io.h>
+#include <sys/stat.h>
+
+#include <cstddef>
+#include <mutex>
+#include <unordered_set>
+
+// MSVC spells the POSIX file calls with a leading underscore. Map the names the q4e sources use.
+// _stat64 / _fstat64 matter: GGUF shards are tens of GB, the 32-bit _stat would overflow st_size.
+#ifdef open
+#undef open
+#endif
+#define open _open
+#ifdef close
+#undef close
+#endif
+#define close _close
+#ifdef O_RDONLY
+#undef O_RDONLY
+#endif
+#define O_RDONLY _O_RDONLY
+#ifdef stat
+#undef stat
+#endif
+#define stat _stat64
+#ifdef fstat
+#undef fstat
+#endif
+#define fstat _fstat64
+
+// mmap flag values are private to this shim; the engine only compares them with == and bitwise &.
+#ifdef PROT_READ
+#undef PROT_READ
+#endif
+#define PROT_READ 0x1
+#ifdef PROT_WRITE
+#undef PROT_WRITE
+#endif
+#define PROT_WRITE 0x2
+#ifdef MAP_SHARED
+#undef MAP_SHARED
+#endif
+#define MAP_SHARED 0x01
+#ifdef MAP_PRIVATE
+#undef MAP_PRIVATE
+#endif
+#define MAP_PRIVATE 0x02
+#ifdef MAP_ANONYMOUS
+#undef MAP_ANONYMOUS
+#endif
+#define MAP_ANONYMOUS 0x20
+#ifdef MAP_FAILED
+#undef MAP_FAILED
+#endif
+#define MAP_FAILED ((void*)-1)
+
+#ifndef SYS_mbind
+#define SYS_mbind 0
+#endif
+
+namespace q4e_win {
+
+inline std::mutex& map_mutex() {
+    static std::mutex m;
+    return m;
+}
+inline std::unordered_set<void*>& file_maps() {
+    static std::unordered_set<void*> s;
+    return s;
+}
+
+inline void* mmap_impl(void* addr, size_t length, int prot, int flags, int fd, long long offset) {
+    (void)addr;
+    if (flags & MAP_ANONYMOUS) {
+        // The engine calls cudaHostRegister on this memory right after; VirtualAlloc pages are registerable.
+        void* p = VirtualAlloc(nullptr, length, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+        return p ? p : MAP_FAILED;
+    }
+    intptr_t raw = _get_osfhandle(fd);
+    if (raw == -1) return MAP_FAILED;
+    HANDLE fh = (HANDLE)raw;
+    DWORD pg = (prot & PROT_WRITE) ? PAGE_READWRITE : PAGE_READONLY;
+    HANDLE mh = CreateFileMappingW(fh, nullptr, pg, 0, 0, nullptr);
+    if (!mh) return MAP_FAILED;
+    DWORD acc = (prot & PROT_WRITE) ? FILE_MAP_ALL_ACCESS : FILE_MAP_READ;
+    void* p = MapViewOfFile(mh, acc, (DWORD)(offset >> 32), (DWORD)(offset & 0xffffffffULL), length);
+    CloseHandle(mh);  // the view stays valid until UnmapViewOfFile
+    if (!p) return MAP_FAILED;
+    {
+        std::lock_guard<std::mutex> lk(map_mutex());
+        file_maps().insert(p);
+    }
+    return p;
+}
+
+inline int munmap_impl(void* addr, size_t length) {
+    (void)length;
+    bool is_file = false;
+    {
+        std::lock_guard<std::mutex> lk(map_mutex());
+        is_file = file_maps().erase(addr) != 0;
+    }
+    if (is_file) return UnmapViewOfFile(addr) ? 0 : -1;
+    return VirtualFree(addr, 0, MEM_RELEASE) ? 0 : -1;
+}
+
+// Only reached on a machine where card_node() found a NUMA node via /sys, which Windows never has.
+inline long syscall_impl(long n, ...) {
+    (void)n;
+    return 0;
+}
+
+}  // namespace q4e_win
+
+#define mmap q4e_win::mmap_impl
+#define munmap q4e_win::munmap_impl
+#define syscall q4e_win::syscall_impl
+
+#endif  // _WIN32
