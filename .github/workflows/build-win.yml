@@ -1,0 +1,55 @@
+name: Build q4e on Windows
+
+on:
+  push:
+    branches: [main, master, '**']
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-2022
+
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Install CUDA Toolkit 12.9.2
+        uses: Jimver/cuda-toolkit@v0.2.36
+        with:
+          cuda: '12.9.2'
+          method: network
+          use-github-cache: false
+          use-local-cache: false
+
+      - name: Set up MSVC x64 environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Verify toolchain
+        shell: cmd
+        run: |
+          nvcc --version
+          where cl
+
+      - name: Build q4e.exe
+        shell: cmd
+        run: engine-q4e\build-win.bat
+
+      - name: Check the binary exists
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "engine-q4e\build\q4e.exe")) {
+            Write-Error "q4e.exe was not produced"
+            exit 1
+          }
+          Get-Item "engine-q4e\build\q4e.exe" | Select-Object FullName, Length
+
+      - name: Upload q4e.exe
+        uses: actions/upload-artifact@v4
+        with:
+          name: q4e-windows-sm60
+          path: engine-q4e/build/q4e.exe
+          if-no-files-found: error
+          retention-days: 90
