@@ -16,19 +16,13 @@ set "ROOT=%HERE%.."
 set "B=%HERE%build"
 
 where nvcc >nul 2>&1
-if errorlevel 1 (
-  echo q4e build: no nvcc on PATH. Open a "x64 Native Tools Command Prompt for VS" with CUDA in PATH, or set CUDA.
-  exit /b 1
-)
+if errorlevel 1 echo q4e build: no nvcc on PATH. Open a x64 Native Tools Command Prompt for VS with CUDA in PATH, or set CUDA.
+if errorlevel 1 exit /b 1
 if defined CUDA set "PATH=%CUDA%\bin;%PATH%"
 
 where cl >nul 2>&1
-if errorlevel 1 (
-  echo q4e build: no cl.exe. Run vcvars64.bat first:
-  echo   "C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat"
-  echo (or use a "x64 Native Tools Command Prompt for VS").
-  exit /b 1
-)
+if errorlevel 1 echo q4e build: no cl.exe. Run vcvars64.bat first, or use a x64 Native Tools Command Prompt for VS.
+if errorlevel 1 exit /b 1
 
 for /f "tokens=3" %%v in ('nvcc --version ^| findstr "release"') do set "CUDA_VER=%%v"
 echo q4e build: nvcc CUDA %CUDA_VER%
