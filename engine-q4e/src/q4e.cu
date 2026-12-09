@@ -2309,14 +2309,18 @@ struct Engine {
                                                                                 FFH, kc.w_shh);
                         } else {
                             const int rb = (NEXP + 1 + 7) / 8;
-                            auto go = [&](auto b16) {   // Q4E_ON=rbf: the router's BF16 rows when the layer has them (the same sums)
-                                constexpr bool B = decltype(b16)::value;
-                                k_router_sh<T, 8, B><<<rb + FFH / 8, 256, sm, kc.st>>>(B ? (const float*) L.router_bf : (const float*) L.router.d,
-                                                                                   kc.w_mixed, N, kc.w_rlog, NEXP + 1, NEXP + 1, kc.d_rcnt, kc.w_sel,
-                                                                                   kc.w_wsel, rb, L.sh_gu.q8, L.sh_gu.q8d, FFH, kc.w_shh);
-                            };
-                            if (L.router_bf) go(std::true_type{});
-                            else go(std::false_type{});
+                            // Q4E_ON=rbf: the router's BF16 rows when the layer has them (the same sums).
+                            // Two plain calls, not a nested generic lambda: MSVC does not accept a constexpr
+                            // captured from an enclosing lambda as a template argument (error C2672); gcc does.
+                            if (L.router_bf) {
+                                k_router_sh<T, 8, true><<<rb + FFH / 8, 256, sm, kc.st>>>((const float*) L.router_bf,
+                                                                                       kc.w_mixed, N, kc.w_rlog, NEXP + 1, NEXP + 1, kc.d_rcnt, kc.w_sel,
+                                                                                       kc.w_wsel, rb, L.sh_gu.q8, L.sh_gu.q8d, FFH, kc.w_shh);
+                            } else {
+                                k_router_sh<T, 8, false><<<rb + FFH / 8, 256, sm, kc.st>>>((const float*) L.router.d,
+                                                                                       kc.w_mixed, N, kc.w_rlog, NEXP + 1, NEXP + 1, kc.d_rcnt, kc.w_sel,
+                                                                                       kc.w_wsel, rb, L.sh_gu.q8, L.sh_gu.q8d, FFH, kc.w_shh);
+                            }
                         }
                     }
                 });
